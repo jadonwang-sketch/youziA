@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const html=fs.readFileSync('public/index.html','utf8');let source=html.match(/<script>([\s\S]*?)<\/script>/)[1];source=source.slice(source.indexOf('async function apiJson'),source.indexOf("$('form').onsubmit"));
+function setup(fetch){const nodes={text:{value:'你好'},status:{textContent:''},login:{open:false,showModal(){this.open=true}},connection:{textContent:''},messages:{scrollTop:0,scrollHeight:10}},button={};let polls=0;
+ const timers=[];const context={AbortController,fetch,setTimeout(fn){timers.push(fn);return timers.length},clearTimeout(){},console,$:id=>nodes[id],document:{querySelector(){return button}},polling:false,busy:false,me:'哆啦A梦',localStorage:{},theme(){},last:'',Set,seen:new Set()};vm.createContext(context);vm.runInContext(source,context);vm.runInContext('poll=async()=>{}',context);return {context,nodes,button,timers};}
+(async()=>{
+ let s=setup(async()=>({ok:true,status:200,json:async()=>({ok:true})}));assert.equal(await s.context.send({text:'你好'}),true);assert.equal(s.context.busy,false);assert.equal(s.button.disabled,false);assert.equal(s.nodes.text.value,'');assert.match(s.nodes.status.textContent,/已发送/);
+ s=setup(async()=>({ok:false,status:401,json:async()=>({error:'请先登录'})}));await s.context.send({text:'你好'});assert.equal(s.nodes.login.open,true);assert.equal(s.nodes.text.value,'你好');assert.equal(s.context.busy,false);
+ s=setup(async()=>({ok:false,status:502,json:async()=>{throw Error('bad gateway')}}));await s.context.send({text:'你好'});assert.equal(s.nodes.text.value,'你好');assert.equal(s.context.busy,false);assert.match(s.nodes.status.textContent,/服务器返回异常/);
+ s=setup((url,options)=>new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(Object.assign(Error(),{name:'AbortError'})))));const result=s.context.send({text:'你好'});s.timers[0]();await result;assert.equal(s.context.busy,false);assert.equal(s.button.disabled,false);assert.equal(s.nodes.text.value,'你好');assert.match(s.nodes.status.textContent,/超时/);
+ let resolve;s=setup(()=>new Promise(r=>resolve=r));const pending=s.context.send({text:'你好'});s.nodes.text.value='下一条草稿';resolve({ok:true,status:200,json:async()=>({ok:true})});await pending;assert.equal(s.nodes.text.value,'下一条草稿');
+ console.log('PASS: text send success, expired login, non-JSON server error, timeout releases send lock, preserves newer draft');
+})().catch(e=>{console.error(e);process.exitCode=1});
