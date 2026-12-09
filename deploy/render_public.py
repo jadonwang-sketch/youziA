@@ -63,6 +63,17 @@ server {
  add_header X-Content-Type-Options nosniff always;
  add_header Referrer-Policy same-origin always;
  add_header Permissions-Policy "camera=(self), microphone=(self)" always;
+ location = /api/upload {
+  client_body_timeout 120s;
+  proxy_request_buffering off;
+  proxy_http_version 1.1;
+  proxy_set_header Connection close;
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_read_timeout 600s;
+  proxy_send_timeout 120s;
+  proxy_pass http://127.0.0.1:8080;
+ }
  location = /api/login {
   limit_req zone=citrus_login burst=5 nodelay;
   limit_req_status 429;

@@ -21,6 +21,7 @@ signals=[]
 presence={}
 session_expiry={}
 login_attempts={}
+upload_states={}
 import threading
 signal_lock=threading.Lock()
 codes_path=ROOT/'data/codes.json'
@@ -31,22 +32,37 @@ class Handler(SimpleHTTPRequestHandler):
   u=self.user()
   if not u:return self.reply({'error':'请先登录'},401)
   if not 0<length<=25*1024*1024:return self.reply({'error':'请选择25MB以内的文件'},413)
+  import re
+  upload_id=self.headers.get('X-Upload-ID','')
+  if upload_id and not re.fullmatch(r'[A-Za-z0-9-]{8,100}',upload_id):return self.reply({'error':'上传标识无效'},400)
+  key=(u,upload_id)
+  if len(upload_states)>1000:
+   for old in list(upload_states):
+    if upload_states[old]['updated']<time.time()-3600:upload_states.pop(old,None)
+  state={'state':'receiving','received':0,'total':length,'updated':time.time()}
+  if upload_id:upload_states[key]=state
   mime=self.headers.get('Content-Type','application/octet-stream').split(';')[0].strip().lower()
   allowed={'image/png','image/jpeg','image/webp','image/gif','image/avif','video/mp4','video/webm','video/quicktime','audio/webm','audio/mp4','audio/mpeg','audio/ogg','audio/wav'}
   mime=mime if mime in allowed else 'application/octet-stream'
   name=Path(unquote(self.headers.get('X-File-Name','附件'))).name[:200]
   file_id=secrets.token_hex(16);path=ROOT/'data/files'/file_id
   try:
+   # Bound stalled upstream reads; do not wait indefinitely for a missing body.
+   if hasattr(self,'connection'):self.connection.settimeout(60)
    remaining=length
    with path.open('wb') as f:
     while remaining:
      chunk=self.rfile.read(min(65536,remaining))
      if not chunk:raise ValueError('Incomplete upload')
-     f.write(chunk);remaining-=len(chunk)
+     f.write(chunk);remaining-=len(chunk);state.update(received=length-remaining,updated=time.time())
+   state.update(state='saving',updated=time.time())
    with database() as con:con.execute('INSERT INTO messages(user,text,file,name,mime,ts) VALUES(?,?,?,?,?,?)',(u,'',file_id,name,mime,time.time()))
-  except Exception:
+  except Exception as error:
    path.unlink(missing_ok=True)
+   state.update(state='failed',updated=time.time())
+   print(f'upload_failed {upload_id or "legacy"} {type(error).__name__}',flush=True)
    return self.reply({'error':'上传未完成，请重试'},400)
+  state.update(state='complete',file=file_id,updated=time.time())
   return self.reply({'ok':True,'file':file_id})
  def translate_path(self,path):
   decoded=unquote(urlsplit(path).path)
@@ -68,6 +84,12 @@ class Handler(SimpleHTTPRequestHandler):
    sessions.pop(token,None);session_expiry.pop(token,None)
   return sessions.get(token)
  def do_GET(self):
+  if urlsplit(self.path).path=='/api/upload-status':
+   u=self.user()
+   if not u:return self.reply({'error':'请先登录'},401)
+   from urllib.parse import parse_qs
+   upload_id=parse_qs(urlsplit(self.path).query).get('id',[''])[0]
+   return self.reply(upload_states.get((u,upload_id),{'state':'waiting'}))
   if self.path=='/api/health':return self.reply({'ok':True,'mode':os.environ.get('CHAT_MODE','private-network')})
   if self.path=='/api/me':
    u=self.user()
