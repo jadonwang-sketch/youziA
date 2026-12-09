@@ -39,7 +39,7 @@
     call.timer=setTimeout(()=>end(call),60000);
   }
   async function setup(call) {
-    if (!window.isSecureContext || !navigator.mediaDevices) throw Error('手机通话请使用私人HTTPS聊天地址');
+    if (!window.isSecureContext || !navigator.mediaDevices) throw Error('手机通话请使用HTTPS聊天地址');
     const r=await fetch('/api/rtc-config');
     if (!r.ok) throw Error('登录已过期，请重新登录');
     const config=await r.json();
@@ -55,7 +55,7 @@
     pc.onconnectionstatechange=()=>{
       if(active!==call)return;
       const state=pc.connectionState;
-      el('callstate').textContent=({connected:'正在通话',connecting:'正在连接…',disconnected:'网络断开，正在尝试恢复…',failed:'连接失败：请挂断重试，检查组网或TURN中继'})[state]||'正在协商连接…';
+      el('callstate').textContent=({connected:'正在通话',connecting:'正在连接…',disconnected:'网络断开，正在尝试恢复…',failed:'连接失败：请挂断重试，检查网络或通话中继'})[state]||'正在协商连接…';
       if(state==='connected')clearTimeout(call.timer);
     };
     return true;

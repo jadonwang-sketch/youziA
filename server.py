@@ -1,4 +1,4 @@
-import base64, hashlib, json, mimetypes, os, secrets, sqlite3, time
+import base64, hashlib, hmac, json, mimetypes, os, secrets, sqlite3, time
 from http.cookies import SimpleCookie
 from contextlib import contextmanager
 
@@ -19,6 +19,8 @@ db.execute('CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,user TEXT
 sessions={}
 signals=[]
 presence={}
+session_expiry={}
+login_attempts={}
 import threading
 signal_lock=threading.Lock()
 codes_path=ROOT/'data/codes.json'
@@ -28,7 +30,7 @@ class Handler(SimpleHTTPRequestHandler):
  def translate_path(self,path):
   decoded=unquote(urlsplit(path).path)
   target=(ROOT/decoded.lstrip('/')).resolve()
-  allowed=[(ROOT/'public').resolve(),(ROOT/'data/files').resolve()]
+  allowed=[(ROOT/'public').resolve()] if decoded.startswith('/public/') else [(ROOT/'data/files').resolve()] if decoded.startswith('/data/files/') else []
   if '\\' in decoded or not any(target.is_relative_to(p) for p in allowed):
    return str(ROOT/'public/__not_found__')
   return str(target)
@@ -40,9 +42,12 @@ class Handler(SimpleHTTPRequestHandler):
   body=json.dumps(obj,ensure_ascii=False).encode();self.send_response(status);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
  def user(self):
   cookie=SimpleCookie();cookie.load(self.headers.get('Cookie',''))
-  return sessions.get(cookie['session'].value) if 'session' in cookie else None
+  token=cookie['session'].value if 'session' in cookie else ''
+  if token and session_expiry.get(token,0)<time.time():
+   sessions.pop(token,None);session_expiry.pop(token,None)
+  return sessions.get(token)
  def do_GET(self):
-  if self.path=='/api/health':return self.reply({'ok':True,'mode':'private-network'})
+  if self.path=='/api/health':return self.reply({'ok':True,'mode':os.environ.get('CHAT_MODE','private-network')})
   if self.path=='/api/me':
    u=self.user()
    if not u:return self.reply({'error':'请先登录'},401)
@@ -52,6 +57,12 @@ class Handler(SimpleHTTPRequestHandler):
    u=self.user()
    if not u:return self.reply({'error':'请先登录'},401)
    if self.path=='/api/rtc-config':
+    secret_path=ROOT/'data/turn-secret'
+    if secret_path.exists():
+     username=f'{int(time.time())+3600}:{u}'
+     credential=base64.b64encode(hmac.new(secret_path.read_bytes().strip(),username.encode(),hashlib.sha1).digest()).decode()
+     host=os.environ.get('TURN_HOST','165.154.159.162')
+     return self.reply({'iceServers':[{'urls':f'stun:{host}:3478'},{'urls':[f'turn:{host}:3478?transport=udp',f'turn:{host}:3478?transport=tcp'],'username':username,'credential':credential}], 'iceTransportPolicy':'relay' if os.environ.get('CHAT_FORCE_RELAY')=='1' else 'all'})
     p=ROOT/'data/ice.json'
     return self.reply(json.loads(p.read_text()) if p.exists() else {'iceServers':[]})
    from urllib.parse import urlparse,parse_qs
@@ -68,24 +79,59 @@ class Handler(SimpleHTTPRequestHandler):
    if not self.user(): return self.reply({'error':'请先登录'},401)
    import re
    if not re.fullmatch(r'/files/[a-f0-9]{32}',self.path):return self.reply({'error':'附件不存在'},404)
-   self.path='/data'+self.path
+   return self.send_attachment(self.path.rsplit('/',1)[1])
   elif self.path=='/': self.path='/public/index.html'
   elif not self.path.startswith('/public/'): return self.reply({'error':'不存在'},404)
   return super().do_GET()
+ def send_attachment(self,file_id):
+  path=ROOT/'data/files'/file_id
+  if not path.is_file():return self.reply({'error':'附件不存在'},404)
+  size=path.stat().st_size;start=0;end=size-1;status=200
+  value=self.headers.get('Range')
+  if value:
+   import re
+   match=re.fullmatch(r'bytes=(\d*)-(\d*)',value)
+   try:
+    if not match or not any(match.groups()):raise ValueError()
+    a,b=match.groups()
+    if a:start=int(a);end=min(int(b),end) if b else end
+    else:start=max(0,size-int(b))
+    if start>end or start>=size:raise ValueError()
+   except ValueError:
+    self.send_response(416);self.send_header('Content-Range',f'bytes */{size}');self.end_headers();return
+   status=206
+  self.send_response(status);self.send_header('Content-Type',self.guess_type(path));self.send_header('Accept-Ranges','bytes');self.send_header('Content-Length',str(max(0,end-start+1)))
+  if status==206:self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+  self.end_headers()
+  with path.open('rb') as f:
+   f.seek(start);remaining=end-start+1
+   while remaining>0:
+    chunk=f.read(min(65536,remaining))
+    if not chunk:break
+    self.wfile.write(chunk);remaining-=len(chunk)
  def do_POST(self):
   try:
+   origin=self.headers.get('Origin')
+   if origin and urlsplit(origin).netloc!=self.headers.get('Host'):return self.reply({'error':'来源无效'},403)
    length=int(self.headers.get('Content-Length',0))
-   if length>40*1024*1024:return self.reply({'error':'文件不能超过25MB'},413)
+   if not 0<length<=36*1024*1024:return self.reply({'error':'请求大小无效'},413)
    body=json.loads(self.rfile.read(length))
    if not isinstance(body,dict):return self.reply({'error':'请求无效'},400)
    if self.path=='/api/login':
+    ip=self.headers.get('X-Real-IP',self.client_address[0]) if self.client_address[0] in ('127.0.0.1','::1') else self.client_address[0]
+    attempts=[t for t in login_attempts.get(ip,[]) if t>time.time()-60]
+    login_attempts[ip]=attempts
+    if len(attempts)>=10:return self.reply({'error':'尝试过多，请一分钟后重试'},429)
     u=body.get('user');code=body.get('code','')
-    if u not in codes or not secrets.compare_digest(codes[u],code):return self.reply({'error':'登录码不正确'},403)
-    token=secrets.token_hex(32);sessions[token]=u;presence[u]=time.time();self.send_response(200);self.send_header('Set-Cookie',f'session={token}; HttpOnly; SameSite=Strict; Path=/');self.end_headers();return
+    if not isinstance(code,str) or u not in codes or not secrets.compare_digest(codes[u],code):
+     attempts.append(time.time());return self.reply({'error':'登录码不正确'},403)
+    token=secrets.token_hex(32);sessions[token]=u;session_expiry[token]=time.time()+7*86400;presence[u]=time.time()
+    secure='; Secure' if os.environ.get('CHAT_SECURE_COOKIE')=='1' else ''
+    self.send_response(200);self.send_header('Set-Cookie',f'session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800{secure}');self.end_headers();return
    u=self.user()
    if not u:return self.reply({'error':'请先登录'},401)
    if self.path=='/api/logout':
-    cookie=SimpleCookie();cookie.load(self.headers.get('Cookie',''));sessions.pop(cookie['session'].value,None)
+    cookie=SimpleCookie();cookie.load(self.headers.get('Cookie',''));token=cookie['session'].value;sessions.pop(token,None);session_expiry.pop(token,None)
     self.send_response(200);self.send_header('Set-Cookie','session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/');self.end_headers();return
    if self.path=='/api/rtc':
     if not isinstance(body.get('callId'),str) or not 1<=len(body['callId'])<=100:return self.reply({'error':'无效通话标识'},400)
@@ -117,5 +163,5 @@ class Handler(SimpleHTTPRequestHandler):
    return r[0] if r and r[0].split('/')[0] in ('image','video','audio') and r[0]!='image/svg+xml' else 'application/octet-stream'
   return super().guess_type(path)
 if __name__=='__main__':
- print('爱心粑粑柑：http://localhost:8080\n两位用户的登录码（请私下分别交给本人）：',codes,flush=True)
+ print('爱心粑粑柑已启动。登录码保存在data/codes.json，请仅私下交给本人。',flush=True)
  ThreadingHTTPServer((os.environ.get('CHAT_HOST','127.0.0.1'),int(os.environ.get('CHAT_PORT','8080'))),Handler).serve_forever()
