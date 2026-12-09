@@ -31,6 +31,6 @@ GitHub是安装说明与代码入口，不是聊天服务器。国内不同运�
 
 ## 验证与状态
 
-已通过Python和通话JavaScript语法检查、路径边界与Cookie解析回归检查。尚未完成手机实拨和浏览器完整验收。电脑尚未安装登录Tailscale，尚未生成私人聊天地址；GitHub尚未连接，尚未创建或上传远程仓库。此项目为试用初版，不应直接开放到公网。
+已通过Python和通话JavaScript语法检查，以及8项隔离HTTP联调（双账号、退出、消息、附件、路径保护、信令隔离和静态资源）。运行 python tests/test_chat.py 可复查。尚未完成手机实拨和浏览器完整验收。电脑尚未安装登录Tailscale，尚未生成私人聊天地址；项目仓库：https://github.com/jadonwang-sketch/youziA 。此项目为试用初版，不应直接开放到公网。
 
 详见「私有组网部署.md」和「发布到GitHub.md」。
