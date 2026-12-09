@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 function setup(){
- const nodes=new Map();const node=id=>{if(!nodes.has(id))nodes.set(id,{id,hidden:false,disabled:false,textContent:'',value:'',files:[],open:false,click(){this.clicked=true},removeAttribute(){},append(){},querySelector(selector){return node(selector)},showModal(){this.open=true},close(){this.open=false}});return nodes.get(id)};
+ const nodes=new Map();const node=id=>{if(!nodes.has(id))nodes.set(id,{id,hidden:false,disabled:false,textContent:'',value:'',files:[],open:false,click(){this.clicked=true},removeAttribute(){},setAttribute(){},addEventListener(type,fn){this["on"+type]=fn},append(){},querySelector(selector){return node(selector)},showModal(){this.open=true},close(){this.open=false}});return nodes.get(id)};
  const events={};const requests=[];let resolvePermission;const tracks=[{stopped:false,stop(){this.stopped=true}}];
  class FakeFile extends Blob{constructor(parts,name,opts={}){super(parts,opts);this.name=name;}}
  class XHR{constructor(){requests.push(this);this.upload={};this.status=200;this.responseText='{"ok":true}';}open(method,url){this.url=url;}setRequestHeader(){}send(file){this.file=file;}abort(){this.onabort?.();}}
@@ -11,9 +11,9 @@ function setup(){
  return {node,window,requests,events,FakeFile,tracks,grant(){resolvePermission({getTracks:()=>tracks})},context};
 }
 (async()=>{
- let s=setup();s.node('camera').onclick();assert.equal(s.node('cameraFile').clicked,true);
- s.node('cameraFile').files=[new s.FakeFile(['video'],'clip.mp4',{type:'video/mp4'})];s.node('cameraFile').onchange();assert.equal(s.requests[0].url,'/api/upload');assert.equal(s.requests[0].file.name,'clip.mp4');assert.equal(s.context.busy,true);
- s.requests[0].upload.onprogress({lengthComputable:true,loaded:50,total:100});assert.equal(s.node('#transferprogress').value,50);await s.requests[0].onload();assert.equal(s.context.busy,false);
+ let s=setup();const html=fs.readFileSync('public/index.html','utf8');assert.match(html,/<label[^>]*id="camera"[^>]*>[\s\S]*?<input[^>]*id="cameraFile"[^>]*capture="environment"/);assert(!html.includes('id="cameraFile" accept="video/*" capture="environment" hidden'));s.node('cameraFile').value='native-camera-file';
+ s.node('cameraFile').files=[new s.FakeFile(['video'],'clip.mp4',{type:'video/mp4'})];s.node('cameraFile').onchange();assert.equal(s.requests[0].url,'/api/upload');assert.equal(s.requests[0].file.name,'clip.mp4');assert.equal(s.node('cameraFile').value,'native-camera-file');assert.equal(s.context.busy,true);
+ s.requests[0].upload.onprogress({lengthComputable:true,loaded:50,total:100});assert.equal(s.node('#transferprogress').value,50);assert.match(s.node('#transferlabel').textContent,/约剩/);assert.equal(s.requests[0].timeout,600000);await s.requests[0].onload();assert.equal(s.context.busy,false);assert.equal(s.node('cameraFile').value,'');
  s=setup();await s.window.chatMedia.upload({size:26*1024*1024,name:'huge.mp4'});assert.equal(s.requests.length,0);assert.match(s.node('status').textContent,/25MB/);
  s=setup();let start=s.node('record').onclick();s.grant();await start;assert.equal(s.node('record').disabled,true);s.node('#stopvoice').onclick();assert.equal(s.tracks[0].stopped,true);assert.equal(s.requests.length,1);assert.match(s.requests[0].file.name,/\.m4a$/);
  s=setup();start=s.node('record').onclick();s.node('#cancelvoice').onclick();s.grant();await start;assert.equal(s.requests.length,0);assert.equal(s.tracks[0].stopped,true);

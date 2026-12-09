@@ -10,35 +10,41 @@
   const v=id=>dialog.querySelector('#'+id),t=id=>transfers.querySelector('#'+id);
   function status(message){$('status').textContent=message;}
   function isBusy(){return uploadBusy||Boolean(recorder)||callActive||busy;}
-  function updateButtons(){for(const id of ['photo','camera','filebtn','record'])$(id).disabled=uploadBusy||Boolean(recorder)||callActive;}
+  function updateButtons(){const locked=uploadBusy||Boolean(recorder)||callActive;for(const id of ['photoFile','cameraFile','file','record'])$(id).disabled=locked;for(const id of ['photo','camera','filebtn'])$(id).setAttribute('aria-disabled',String(locked));}
   function cleanRecording(job){clearInterval(job.timer);job.stream?.getTracks().forEach(track=>track.stop());if(recorder===job){recorder=null;dialog.close();updateButtons();}}
   function failUpload(message,retry=true){uploadBusy=false;busy=false;request=null;t('retryupload').hidden=!retry;t('cancelupload').textContent='关闭';t('transferlabel').textContent=message;updateButtons();status(message);}
   async function upload(file){
-    if(isBusy()){status('请先结束当前录音、通话或发送任务');return;}
+    if(isBusy()){status(busy&&!uploadBusy?'文字仍在发送，请稍等或刷新页面后重试':'请先结束当前录音、通话或上传任务');return;}
     if(!file?.size){status('没有录到内容，请重新录制');return;}
     if(file.size>MAX){status('视频或文件超过25MB，请缩短录制时间或降低相机画质后重试');return;}
     pendingFile=file;uploadBusy=true;busy=true;updateButtons();transfers.hidden=false;t('retryupload').hidden=true;t('cancelupload').textContent='取消上传';t('transferprogress').value=0;
     t('transferlabel').textContent='正在上传 '+file.name;status('正在上传，请保持页面打开');
-    const xhr=request=new XMLHttpRequest();xhr.open('POST','/api/upload');xhr.timeout=180000;
+    const started=Date.now();const xhr=request=new XMLHttpRequest();xhr.open('POST','/api/upload');xhr.timeout=600000;
     xhr.setRequestHeader('Content-Type',file.type||'application/octet-stream');xhr.setRequestHeader('X-File-Name',encodeURIComponent(file.name));
-    xhr.upload.onprogress=e=>{if(e.lengthComputable){const percent=Math.round(e.loaded/e.total*100);t('transferprogress').value=percent;t('transferlabel').textContent=percent===100?'上传完成，正在保存…':`正在上传 ${percent}% · ${file.name}`;}};
+    xhr.upload.onprogress=e=>{if(e.lengthComputable){const percent=Math.round(e.loaded/e.total*100),elapsed=Math.max(.1,(Date.now()-started)/1000),speed=e.loaded/elapsed,seconds=speed?Math.ceil((e.total-e.loaded)/speed):0;const rate=speed>=1048576?(speed/1048576).toFixed(1)+' MB/s':Math.round(speed/1024)+' KB/s';t('transferprogress').value=percent;t('transferlabel').textContent=percent===100?'文件已传完，等待服务器确认保存…':`${percent}% · ${(e.loaded/1048576).toFixed(1)}/${(e.total/1048576).toFixed(1)} MB · ${rate} · 约剩${seconds}秒`;}};
     xhr.onload=async()=>{
       if(request!==xhr)return;
       let body={};try{body=JSON.parse(xhr.responseText);}catch{}
-      if(xhr.status<200||xhr.status>=300){failUpload(body.error||(xhr.status===413?'文件过大，请选择25MB以内的视频':'上传失败，请重试'),xhr.status!==401);if(xhr.status===401&&!$('login').open)$('login').showModal();return;}
-      request=null;uploadBusy=false;busy=false;pendingFile=null;transfers.hidden=true;updateButtons();status('已发送');await poll();$('messages').scrollTop=$('messages').scrollHeight;
+      if(xhr.status<200||xhr.status>=300){failUpload(body.error||(xhr.status===404?'服务器上传接口尚未更新':xhr.status===413?'文件过大，请选择25MB以内的视频':`上传失败（HTTP ${xhr.status}），请截图提示`),xhr.status!==401);if(xhr.status===401&&!$('login').open)$('login').showModal();return;}
+      request=null;uploadBusy=false;busy=false;pendingFile=null;for(const id of ['photoFile','cameraFile','file'])$(id).value='';transfers.hidden=true;updateButtons();status('已发送');await poll();$('messages').scrollTop=$('messages').scrollHeight;
     };
     xhr.onerror=()=>{if(request===xhr)failUpload('网络中断，文件保留在当前页面；重发前请确认聊天中没有收到，以免重复');};
-    xhr.ontimeout=()=>{if(request===xhr)failUpload('上传超时；重发前请确认聊天中没有收到，以免重复');};
+    xhr.ontimeout=()=>{if(request===xhr)failUpload('传输超过10分钟仍未完成，请换Wi-Fi或降低视频画质；重发前查看是否已收到');};
     xhr.onabort=()=>{if(request===xhr)failUpload('已取消本次上传；若已传完，请查看聊天中是否已发送',false);};
     try{xhr.send(file);}catch{failUpload('无法上传，请重试');}
   }
   function closeTransfer(){if(request){request.abort();}pendingFile=null;transfers.hidden=true;}
   t('retryupload').onclick=()=>{if(pendingFile)upload(pendingFile);};t('cancelupload').onclick=closeTransfer;
-  $('photo').onclick=()=>{if(isBusy())return;$('file').accept='image/*,video/*';$('file').removeAttribute('capture');$('file').click();};
-  $('filebtn').onclick=()=>{if(isBusy())return;$('file').accept='';$('file').removeAttribute('capture');$('file').click();};
-  $('camera').onclick=()=>{if(isBusy())return;status('录完视频并确认后将自动上传，单段不超过25MB');$('cameraFile').click();};
-  for(const id of ['file','cameraFile'])$(id).onchange=()=>{const file=$(id).files?.[0];$(id).value='';if(file)upload(file);};
+  for(const id of ['photoFile','cameraFile','file']){
+    const input=$(id);
+    input.onchange=()=>{
+      const file=input.files?.[0];
+      if(!file){status('已取消选择');return;}
+      upload(file);
+    };
+    input.addEventListener('cancel',()=>status('已取消选择'));
+  }
+  $('cameraFile').addEventListener('click',()=>status('录完视频并确认后自动上传，单段不超过25MB'));
   async function startVoice(){
     if(isBusy()){status('请先结束当前通话或发送任务');return;}
     if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){status('此浏览器无法直接录音，请使用HTTPS并在系统浏览器打开；也可通过文件按钮发送音频');return;}
