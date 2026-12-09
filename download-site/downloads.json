@@ -1,0 +1,20 @@
+{
+  "packages": {
+    "android": {
+      "version": "1.106.4",
+      "url": "files/tailscale-android-universal-1.106.4.apk",
+      "source": "https://dl.tailscale.com/stable/tailscale-android-universal-1.106.4.apk",
+      "sha256": "2e74591e1f7ddee4d1070ebe3b1cd7a5786dd882759d0d9a7ca25552147ca7e1",
+      "size": 107907665
+    },
+    "windows": {
+      "version": "1.106.4",
+      "url": "files/tailscale-setup-full-1.106.4.exe",
+      "source": "https://dl.tailscale.com/stable/tailscale-setup-full-1.106.4.exe",
+      "sha256": "39e8af8aed110cef5a47c269d94870302cc9ba62b0c3d3473efb547c279e1e25",
+      "size": 363526680
+    }
+  },
+  "chatUrl": "",
+  "filing": ""
+}
