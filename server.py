@@ -27,6 +27,27 @@ codes_path=ROOT/'data/codes.json'
 if not codes_path.exists(): codes_path.write_text(json.dumps({u:secrets.token_hex(4) for u in ['哆啦A梦','细心的柚子']},ensure_ascii=False),encoding='utf-8')
 codes=json.loads(codes_path.read_text(encoding='utf-8'))
 class Handler(SimpleHTTPRequestHandler):
+ def upload_file(self,length):
+  u=self.user()
+  if not u:return self.reply({'error':'请先登录'},401)
+  if not 0<length<=25*1024*1024:return self.reply({'error':'请选择25MB以内的文件'},413)
+  mime=self.headers.get('Content-Type','application/octet-stream').split(';')[0].strip().lower()
+  allowed={'image/png','image/jpeg','image/webp','image/gif','image/avif','video/mp4','video/webm','video/quicktime','audio/webm','audio/mp4','audio/mpeg','audio/ogg','audio/wav'}
+  mime=mime if mime in allowed else 'application/octet-stream'
+  name=Path(unquote(self.headers.get('X-File-Name','附件'))).name[:200]
+  file_id=secrets.token_hex(16);path=ROOT/'data/files'/file_id
+  try:
+   remaining=length
+   with path.open('wb') as f:
+    while remaining:
+     chunk=self.rfile.read(min(65536,remaining))
+     if not chunk:raise ValueError('Incomplete upload')
+     f.write(chunk);remaining-=len(chunk)
+   with database() as con:con.execute('INSERT INTO messages(user,text,file,name,mime,ts) VALUES(?,?,?,?,?,?)',(u,'',file_id,name,mime,time.time()))
+  except Exception:
+   path.unlink(missing_ok=True)
+   return self.reply({'error':'上传未完成，请重试'},400)
+  return self.reply({'ok':True,'file':file_id})
  def translate_path(self,path):
   decoded=unquote(urlsplit(path).path)
   target=(ROOT/decoded.lstrip('/')).resolve()
@@ -114,6 +135,7 @@ class Handler(SimpleHTTPRequestHandler):
    origin=self.headers.get('Origin')
    if origin and urlsplit(origin).netloc!=self.headers.get('Host'):return self.reply({'error':'来源无效'},403)
    length=int(self.headers.get('Content-Length',0))
+   if self.path=='/api/upload':return self.upload_file(length)
    if not 0<length<=36*1024*1024:return self.reply({'error':'请求大小无效'},413)
    body=json.loads(self.rfile.read(length))
    if not isinstance(body,dict):return self.reply({'error':'请求无效'},400)

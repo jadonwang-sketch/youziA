@@ -20,6 +20,7 @@
     if (finished.size > 200) finished.delete(finished.values().next().value);
     if (active !== call) return;
     active = null;
+    window.dispatchEvent(new CustomEvent('chat-call-active',{detail:false}));
     el('local').srcObject = el('remote').srcObject = null;
     panel.close();
   }
@@ -29,7 +30,7 @@
     try { await signal(call,{type:'end'}); } catch { document.querySelector('#status').textContent='已结束本地通话，对方将在超时后退出'; }
   }
   function show(call, title) {
-    active=call;
+    active=call;window.dispatchEvent(new CustomEvent('chat-call-active',{detail:true}));
     el('calltitle').textContent=title;
     el('callstate').textContent=call.offer?'对方正在呼叫你':'等待对方接听…';
     el('acceptcall').hidden=!call.offer;
@@ -72,6 +73,7 @@
   async function candidates(call) {for(const c of call.queue)await call.pc.addIceCandidate(c);call.queue=[];}
   async function start(video) {
     if(active)return;
+    if(window.chatMedia?.isBusy()){document.querySelector('#status').textContent='请先完成录音或上传再通话';return;}
     const call={id:crypto.randomUUID(),video,queue:[],outgoing:[]};
     show(call,video?'视频通话':'语音通话');
     try {if(await setup(call))await describe(call,'offer');} catch(e){await end(call);document.querySelector('#status').textContent=e.message;}
@@ -105,7 +107,7 @@
         if(m.type==='end'){if(active?.id===m.callId)stop(active);continue;}
         if(finished.has(m.callId))continue;
         if(m.type==='offer'){
-          if(active){if(active.id!==m.callId)await signal({id:m.callId},{type:'end'});continue;}
+          if(active||window.chatMedia?.isBusy()){if(active?.id!==m.callId)await signal({id:m.callId},{type:'end'});continue;}
           show({id:m.callId,video:m.video,offer:m.sdp,queue:[],outgoing:[]},m.video?'收到视频来电':'收到语音来电');
         }else if(active?.id===m.callId){
           const call=active;
