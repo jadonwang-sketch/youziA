@@ -65,8 +65,8 @@ server {
  add_header Permissions-Policy "camera=(self), microphone=(self)" always;
  location = /api/upload {
   client_body_timeout 120s;
-  proxy_request_buffering off;
-  proxy_http_version 1.1;
+  proxy_request_buffering on;
+  proxy_http_version 1.0;
   proxy_set_header Connection close;
   proxy_set_header Host $host;
   proxy_set_header X-Real-IP $remote_addr;

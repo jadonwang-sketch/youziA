@@ -31,7 +31,8 @@ class Handler(SimpleHTTPRequestHandler):
  def upload_file(self,length):
   u=self.user()
   if not u:return self.reply({'error':'请先登录'},401)
-  if not 0<length<=25*1024*1024:return self.reply({'error':'请选择25MB以内的文件'},413)
+  max_body=(26 if self.headers.get('Content-Type','').lower().startswith('multipart/form-data') else 25)*1024*1024
+  if not 0<length<=max_body:return self.reply({'error':'请选择25MB以内的文件'},413)
   import re
   upload_id=self.headers.get('X-Upload-ID','')
   if upload_id and not re.fullmatch(r'[A-Za-z0-9-]{8,100}',upload_id):return self.reply({'error':'上传标识无效'},400)
@@ -42,6 +43,7 @@ class Handler(SimpleHTTPRequestHandler):
   state={'state':'receiving','received':0,'total':length,'updated':time.time()}
   if upload_id:upload_states[key]=state
   mime=self.headers.get('Content-Type','application/octet-stream').split(';')[0].strip().lower()
+  multipart=mime=='multipart/form-data';payload=None
   allowed={'image/png','image/jpeg','image/webp','image/gif','image/avif','video/mp4','video/webm','video/quicktime','audio/webm','audio/mp4','audio/mpeg','audio/ogg','audio/wav'}
   mime=mime if mime in allowed else 'application/octet-stream'
   name=Path(unquote(self.headers.get('X-File-Name','附件'))).name[:200]
@@ -50,17 +52,37 @@ class Handler(SimpleHTTPRequestHandler):
    # Bound stalled upstream reads; do not wait indefinitely for a missing body.
    if hasattr(self,'connection'):self.connection.settimeout(60)
    remaining=length
+   if multipart:
+    from email.parser import BytesParser
+    from email.policy import default
+    raw=self.rfile.read(length)
+    if len(raw)!=length:raise ValueError('Incomplete multipart body')
+    message=BytesParser(policy=default).parsebytes(b'Content-Type: '+self.headers['Content-Type'].encode('ascii')+b'\r\nMIME-Version: 1.0\r\n\r\n'+raw)
+    parts=list(message.iter_parts())
+    if len(parts)!=1 or parts[0].get_param('name',header='content-disposition')!='file':raise ValueError('Expected one file part')
+    part=parts[0];payload=part.get_payload(decode=True)
+    if payload is None or not 0<len(payload)<=25*1024*1024:raise ValueError('Invalid file size')
+    mime=part.get_content_type();mime=mime if mime in allowed else 'application/octet-stream'
+    name=Path(part.get_filename() or name).name[:200]
+    state.update(received=len(payload),total=len(payload),updated=time.time())
+    remaining=0
+   elif length>25*1024*1024:raise ValueError('Invalid file size')
    with path.open('wb') as f:
+    if payload is not None:f.write(payload)
     while remaining:
      chunk=self.rfile.read(min(65536,remaining))
      if not chunk:raise ValueError('Incomplete upload')
      f.write(chunk);remaining-=len(chunk);state.update(received=length-remaining,updated=time.time())
    state.update(state='saving',updated=time.time())
+   if self.path=='/api/upload-check':
+    digest=hashlib.sha256(path.read_bytes()).hexdigest();size=path.stat().st_size;path.unlink()
+    state.update(state='complete',updated=time.time())
+    return self.reply({'ok':True,'received':size,'sha256':digest,'diagnostic':True})
    with database() as con:con.execute('INSERT INTO messages(user,text,file,name,mime,ts) VALUES(?,?,?,?,?,?)',(u,'',file_id,name,mime,time.time()))
   except Exception as error:
    path.unlink(missing_ok=True)
    state.update(state='failed',updated=time.time())
-   print(f'upload_failed {upload_id or "legacy"} {type(error).__name__}',flush=True)
+   print(f'upload_failed {upload_id or "legacy"} {type(error).__name__} received={state["received"]} expected={length}',flush=True)
    return self.reply({'error':'上传未完成，请重试'},400)
   state.update(state='complete',file=file_id,updated=time.time())
   return self.reply({'ok':True,'file':file_id})
@@ -157,7 +179,7 @@ class Handler(SimpleHTTPRequestHandler):
    origin=self.headers.get('Origin')
    if origin and urlsplit(origin).netloc!=self.headers.get('Host'):return self.reply({'error':'来源无效'},403)
    length=int(self.headers.get('Content-Length',0))
-   if self.path=='/api/upload':return self.upload_file(length)
+   if self.path in ('/api/upload','/api/upload-check'):return self.upload_file(length)
    if not 0<length<=36*1024*1024:return self.reply({'error':'请求大小无效'},413)
    body=json.loads(self.rfile.read(length))
    if not isinstance(body,dict):return self.reply({'error':'请求无效'},400)

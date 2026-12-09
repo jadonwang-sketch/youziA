@@ -21,7 +21,7 @@
     t('transferlabel').textContent='正在上传 '+file.name;status('正在上传，请保持页面打开');
     const started=Date.now();const xhr=request=new XMLHttpRequest();xhr.open('POST','/api/upload');xhr.timeout=600000;
     const uploadId=crypto.randomUUID();xhr.setRequestHeader('X-Upload-ID',uploadId);
-    xhr.setRequestHeader('Content-Type',file.type||'application/octet-stream');xhr.setRequestHeader('X-File-Name',encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-File-Name',encodeURIComponent(file.name));
     async function complete(){
       if(request!==xhr)return;
       clearInterval(phaseTimer);phaseTimer=null;request=null;uploadBusy=false;busy=false;pendingFile=null;
@@ -61,7 +61,7 @@
     xhr.onerror=()=>{if(request===xhr)failUpload('网络中断，文件保留在当前页面；重发前请确认聊天中没有收到，以免重复');};
     xhr.ontimeout=()=>{if(request===xhr)failUpload('传输超过10分钟仍未完成，请换Wi-Fi或降低视频画质；重发前查看是否已收到');};
     xhr.onabort=()=>{if(request===xhr)failUpload('已取消本次上传；若已传完，请查看聊天中是否已发送',false);};
-    try{xhr.send(file);}catch{failUpload('无法上传，请重试');}
+    try{const form=new FormData();form.append('file',file,file.name);xhr.send(form);}catch{failUpload('无法上传，请重试');}
   }
   function closeTransfer(){if(request){request.abort();}pendingFile=null;transfers.hidden=true;}
   t('retryupload').onclick=()=>{if(pendingFile)upload(pendingFile);};t('cancelupload').onclick=closeTransfer;

@@ -14,7 +14,7 @@ class UploadTests(unittest.TestCase):
  def run_upload(self,data,mime='video/mp4',length=None,cookie=True):
   h=server.Handler.__new__(server.Handler);h.headers={'Content-Type':mime,'X-File-Name':'record.mp4','X-Upload-ID':'test-upload-1234'}
   if cookie:h.headers['Cookie']='session=upload-test'
-  h.rfile=io.BytesIO(data);h.wfile=io.BytesIO();h.code=None;h.reply_headers={}
+  h.path='/api/upload';h.rfile=io.BytesIO(data);h.wfile=io.BytesIO();h.code=None;h.reply_headers={}
   h.send_response=lambda code:setattr(h,'code',code)
   h.send_header=lambda key,value:h.reply_headers.update({key:value})
   h.end_headers=lambda:None
@@ -30,6 +30,12 @@ class UploadTests(unittest.TestCase):
  def test_audio_codec_normalized(self):
   self.assertEqual(self.run_upload(b'audio','audio/webm;codecs=opus')[0],200)
   with server.database() as db:self.assertEqual(db.execute('SELECT mime FROM messages').fetchone()[0],'audio/webm')
+ def test_multipart_preserves_binary_exactly(self):
+  raw=b'\x00\xffimage\r\nbytes\x80'
+  body=b'--test-boundary\r\nContent-Disposition: form-data; name="file"; filename="camera.jpg"\r\nContent-Type: image/jpeg\r\n\r\n'+raw+b'\r\n--test-boundary--\r\n'
+  code,result=self.run_upload(body,'multipart/form-data; boundary=test-boundary')
+  self.assertEqual(code,200);self.assertEqual((server.ROOT/'data/files'/result['file']).read_bytes(),raw)
+  with server.database() as db:self.assertEqual(db.execute('SELECT mime FROM messages').fetchone()[0],'image/jpeg')
  def test_requires_auth(self):self.assertEqual(self.run_upload(b'video',cookie=False)[0],401)
  def test_rejects_oversize_before_read(self):self.assertEqual(self.run_upload(b'x',length=26*1024*1024)[0],413)
  def test_partial_upload_cleans_file_and_message(self):

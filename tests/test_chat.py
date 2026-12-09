@@ -20,7 +20,7 @@ class ChatTests(unittest.TestCase):
  def request(self,path,body=None,cookie=None,extra=None):
   c=http.client.HTTPConnection('127.0.0.1',self.port,timeout=5);headers={'Cookie':cookie} if cookie else {}
   headers.update(extra or {})
-  c.request('GET' if body is None else 'POST',path,body=None if body is None else json.dumps(body),headers=headers)
+  c.request('GET' if body is None else 'POST',path,body=None if body is None else body if isinstance(body,bytes) else json.dumps(body),headers=headers)
   r=c.getresponse();status=r.status;headers=dict(r.getheaders());data=r.read();c.close();return status,headers,data
  def login(self,user='哆啦A梦',code='test-a'):
   status,headers,_=self.request('/api/login',{'user':user,'code':code});self.assertEqual(status,200);return headers['Set-Cookie'].split(';')[0]
@@ -62,6 +62,12 @@ class ChatTests(unittest.TestCase):
    expected=base64.b64encode(hmac.new(b'unit-secret',turn['username'].encode(),hashlib.sha1).digest()).decode()
    self.assertEqual(turn['credential'],expected);self.assertNotIn('unit-secret',json.dumps(data))
   finally:p.unlink()
+ def test_multipart_over_real_http(self):
+  import hashlib
+  cookie=self.login();raw=b'\x00\xffraw-video-data'*(16*1024)
+  body=b'--upload-boundary\r\nContent-Disposition: form-data; name="file"; filename="probe.bin"\r\nContent-Type: application/octet-stream\r\n\r\n'+raw+b'\r\n--upload-boundary--\r\n'
+  status,_,data=self.request('/api/upload-check',body,cookie,{'Content-Type':'multipart/form-data; boundary=upload-boundary'})
+  result=json.loads(data);self.assertEqual(status,200);self.assertEqual(result['received'],len(raw));self.assertEqual(result['sha256'],hashlib.sha256(raw).hexdigest())
  def test_assets(self):
   for p in ['/','/public/icon.svg','/public/garden.png','/public/sky.png','/public/calls.js']:self.assertEqual(self.request(p)[0],200)
 if __name__=='__main__':unittest.main()
