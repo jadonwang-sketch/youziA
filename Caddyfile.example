@@ -1,0 +1,4 @@
+# 替换为实际域名后运行 caddy run --config Caddyfile
+chat.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
